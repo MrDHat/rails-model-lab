@@ -3,8 +3,8 @@ for each task, every scored attempt with its advantage, how much better it
 did than the task's other attempts: its reward minus the task's mean reward.
 Unlike GRPO this doesn't divide by the group's standard deviation, which
 would push as hard on a 0.1-versus-0 difference as on full credit versus a
-miss. Tasks where every attempt got the same reward teach nothing and are
-left out.
+miss. Tasks where every attempt got the same reward, after the penalties
+below, teach nothing and are left out.
 
     python3 training/rl/build_groups.py OUT.jsonl RUNS_DIR [RUNS_DIR ...]
 
@@ -57,9 +57,9 @@ def main(out_path, *runs_dirs):
         for task in sorted(by_task):
             group = by_task[task]
             rewards = [a["reward"] for a in group]
-            if len(group) < 2 or len(set(rewards)) == 1:
-                continue
             scores = shaped(group)
+            if len(group) < 2 or len(set(scores)) == 1:
+                continue
             mean = statistics.mean(scores)
             for attempt, score in zip(group, scores):
                 out.write(json.dumps({"task": task, "tools": TOOLS, "trial": attempt["trial"],

@@ -45,25 +45,42 @@ class Penalties(unittest.TestCase):
         self.assertEqual(near, 0.1)
         self.assertAlmostEqual(loop, -0.1)
 
-    def test_groups_from_run_folders(self):
+    def advantages(self, *attempts):
+        """Writes (trial, reward, outcome, finish reason, steps) as run folders and builds their groups."""
         task = sorted(splits()[0])[0]
         with tempfile.TemporaryDirectory() as tmp:
-            for trial, reward, outcome, finish in (("a", 1.0, "ok", "stop"), ("b", 0, "ok", "length"),
-                                                   ("c", 0, "step_limit_reached", "stop"), ("d", 0, "ok", "stop")):
+            for trial, reward, outcome, finish, steps in attempts:
                 folder = Path(tmp) / "runs" / "model" / trial
                 folder.mkdir(parents=True)
                 (folder / "result.json").write_text(json.dumps(
                     {"task": task, "trial": trial, "reward": reward, "outcome": {"name": outcome, "scored": True}}))
                 (folder / "trajectory.json").write_text(json.dumps(
-                    {"final_metrics": {"total_steps": 5},
+                    {"final_metrics": {"total_steps": steps},
                      "steps": [{"source": "user", "message": "hi"},
                                {"source": "agent", "message": "x", "extra": {"finish_reason": finish}}]}))
             out = Path(tmp) / "out.jsonl"
             build_groups.main(str(out), str(Path(tmp) / "runs"))
-            got = {r["trial"]: r["advantage"] for r in map(json.loads, out.read_text().splitlines())}
+            return {r["trial"]: r["advantage"] for r in map(json.loads, out.read_text().splitlines())}
+
+    def test_groups_from_run_folders(self):
+        got = self.advantages(("a", 1.0, "ok", "stop", 5), ("b", 0, "ok", "length", 5),
+                              ("c", 0, "step_limit_reached", "stop", 5), ("d", 0, "ok", "stop", 5))
         self.assertAlmostEqual(sum(got.values()), 0)
         self.assertAlmostEqual(got["b"], got["c"])
         self.assertAlmostEqual(got["d"] - got["b"], 0.1)
+
+    def test_penalties_count_when_every_attempt_failed(self):
+        got = self.advantages(("a", 0, "ok", "stop", 5), ("b", 0, "ok", "length", 5))
+        self.assertAlmostEqual(got["a"], 0.05)
+        self.assertAlmostEqual(got["b"], -0.05)
+
+    def test_penalties_count_when_every_attempt_passed(self):
+        got = self.advantages(("a", 1.0, "ok", "stop", 10), ("b", 1.0, "ok", "stop", 10), ("c", 1.0, "ok", "stop", 40))
+        self.assertLess(got["c"], 0)
+        self.assertGreater(got["a"], 0)
+
+    def test_equal_attempts_are_left_out(self):
+        self.assertEqual(self.advantages(("a", 0, "ok", "stop", 5), ("b", 0, "ok", "stop", 9)), {})
 
 
 if __name__ == "__main__":

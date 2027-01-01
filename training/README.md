@@ -404,12 +404,15 @@ longer than the untrained model on the benchmark. From round 4 on:
 - **Length costs reward.** Full credit loses up to 0.1 for taking more steps
   than the task's median full-credit attempt (`LENGTH_PENALTY`), and any other
   attempt that hit a limit or the output-token cap loses 0.1 (`LOOP_PENALTY`).
+  Both also count on tasks where every attempt passed or every one failed.
 - **Looping fails the round.** `rounds-spot.sh` stops when a model loops in 5
   points more of its validation attempts than the untrained model, or takes
   over 1.5 times its median steps (`bin/attempt-health --against`).
 - **Evaluations use a fresh seed per request.** They sent seed 42 every time
   before, so repeat attempts were not independent. Rerun the untrained model
-  before comparing; the scores on this page used the old setting.
+  before comparing; the scores on this page used the old setting. Move its
+  `runs/bench-qwen3.5-27b-validation` on the VM aside first: a rerun resumes
+  what's there and would keep the old attempts.
 - **`FROM=base`** starts a round from the untrained model.
 
 The sizes of these penalties and limits are first guesses, not tuned values.
