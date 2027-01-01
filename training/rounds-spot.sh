@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Run on your laptop. Runs training rounds back to back on the spot VM (collect
 # the previous model's attempts, train, evaluate on validation) until a round no
-# longer fully solves more validation attempts than the best model so far.
+# longer fully solves more validation attempts than the best model so far, or
+# loops more than the untrained model. The untrained model's validation run
+# (runs/bench-qwen3.5-27b-validation) must be on the VM for that check.
 #
 #   START=4 BEST=30 bash training/rounds-spot.sh                          # DPO rounds 4, 5, ...
 #   STAGE=rl FROM=dpo4 START=1 BEST=34 SKIP_COLLECT=1 bash training/rounds-spot.sh
 #   STAGE=rl FROM=rl START=3 BEST=37 ATTEMPTS=16 bash training/rounds-spot.sh
+#   STAGE=rl FROM=base START=4 BEST=<untrained score> ATTEMPTS=16 bash training/rounds-spot.sh   # the retrain: from the untrained model
 #
 # STAGE is dpo (default) or rl. START is the first round to run; BEST is the
 # best validation score so far (fully solved attempts out of 51). FROM is the
@@ -43,6 +46,8 @@ EOF
   out=$(MODE=eval V=$cur HOURS=20 bash training/drive-spot.sh | tee /dev/stderr) || exit 1
   solved=$(echo "$out" | sed -n 's/.* \([0-9][0-9]*\) solved.*/\1/p' | tail -1)
   echo "=== round $n: $solved/51 fully solved (best before: $best)"
+  # A round that loops more than the untrained model is rejected whatever it solved; credit alone missed RL round 3's long runs.
+  echo "$out" | grep -q '^LOOPS: ok' || { echo "=== $cur failed the loop check, or it could not run"; exit 1; }
   [ -n "$solved" ] && [ "$solved" -gt "$best" ] || { echo "=== flat after round $n"; exit 0; }
   best=$solved n=$((n + 1))
 done

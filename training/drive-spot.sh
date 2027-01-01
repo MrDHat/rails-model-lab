@@ -39,7 +39,7 @@ case "$MODE" in
     DONE="test -d $OUT/adapter && test -f /mnt/localssd/hf-cache/merged/$NAME/config.json"
     JOB="tmux new-session -d -s job '$BUILD 2>&1 | tee -a $LOGS/run.log'" ;;
   collect|eval)
-    # Collecting needs varied attempts, so sampling is unseeded; eval keeps the frozen seed.
+    # Collecting leaves sampling unseeded; eval sends a fresh recorded seed with each request.
     stage=validation seed=""
     # ATTEMPTS (default 6) is attempts per train task; a rerun with more tops each task up.
     [ "$MODE" = collect ] && stage=train seed="SAMPLING_SEED=none" SERVE="ATTEMPTS=${ATTEMPTS:-6} $SERVE"
@@ -47,7 +47,7 @@ case "$MODE" in
     DONE="test -f $RUNS/report.txt"
     JOB="rm -f $RUNS/report.txt && tmux new-session -d -s job \"$BUILD >> $LOGS/run.log 2>&1 && sg docker -c '$seed $SERVE bash baseline/serve-qwen.sh' >> $LOGS/serve.log 2>&1 && $SERVE bash training/run-bench.sh $stage --inside 2>&1 | tee -a $RUNS.log\"" ;;
   benchmark)
-    # The official protocol: full 262,144-token context and the frozen seed,
+    # The official protocol: full 262,144-token context,
     # with the same settings for every model compared.
     SERVE="${SERVE/MAX_MODEL_LEN=131072/MAX_MODEL_LEN=262144}"
     RUNS=runs/benchmark/$NAME-atomic
@@ -73,6 +73,11 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
     # Back the new adapter up off the VM; a failed upload must not fail the round.
     [ "$MODE" = train ] && { bash "$REPO/training/push-adapter.sh" "$OUT" || log "adapter upload failed"; }
     [ "$MODE" != train ] && remote "cat ~/rails-model-lab/$RUNS/report.txt"
+    # Does V loop more than the untrained model on validation? rounds-spot.sh reads the "LOOPS:" line.
+    if [ "$MODE" = eval ] && [ "$V" != base ]; then
+      remote "cd ~/rails-model-lab && ~/.rbenv/shims/ruby training/bin/attempt-health --against runs/bench-qwen3.5-27b-validation $RUNS" \
+        || log "loop check did not pass"
+    fi
     stop_vm; exit 0
   fi
 

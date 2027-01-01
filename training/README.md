@@ -391,5 +391,28 @@ tokens per attempt, against under 50 steps for round 1. Three train tasks
 not solved in any of the 16 attempts, so RL cannot learn them; that needs new
 tasks or hints.
 
+### Changes since round 3
+
+Rounds 1 to 3 left long attempts out of training, and RL round 3 then ran much
+longer than the untrained model on the benchmark. From round 4 on:
+
+- **Long attempts count as failures.** An attempt over 32,768 tokens that
+  scored below its task's average is cut there and its last 8,192 tokens
+  (`TAIL_TOKENS`) are made less likely
+  ([`rl/window.py`](rl/window.py)). One that scored at or above it is still
+  dropped.
+- **Length costs reward.** Full credit loses up to 0.1 for taking more steps
+  than the task's median full-credit attempt (`LENGTH_PENALTY`), and any other
+  attempt that hit a limit or the output-token cap loses 0.1 (`LOOP_PENALTY`).
+- **Looping fails the round.** `rounds-spot.sh` stops when a model loops in 5
+  points more of its validation attempts than the untrained model, or takes
+  over 1.5 times its median steps (`bin/attempt-health --against`).
+- **Evaluations use a fresh seed per request.** They sent seed 42 every time
+  before, so repeat attempts were not independent. Rerun the untrained model
+  before comparing; the scores on this page used the old setting.
+- **`FROM=base`** starts a round from the untrained model.
+
+The sizes of these penalties and limits are first guesses, not tuned values.
+
 Each training round's adapter is uploaded from the VM to a private Hugging
 Face repo by [`push-adapter.sh`](push-adapter.sh), so the models survive the VM.

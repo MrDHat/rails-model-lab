@@ -8,6 +8,7 @@ With "modal", completions go to the deployed baseline/modal_qwen.py app instead.
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import secrets
 from pathlib import Path
 import sys
 import time
@@ -15,14 +16,22 @@ import urllib.error
 import urllib.request
 import uuid
 
-# Frozen on 2026-10-30, before any official-limit attempt.
-SETTINGS = {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "seed": 42,
+# Frozen on 2026-10-30, before any official-limit attempt, except the seed.
+SETTINGS = {"temperature": 0.6, "top_p": 0.95, "top_k": 20,
             "presence_penalty": 0, "repetition_penalty": 1.0,
             "chat_template_kwargs": {"enable_thinking": True}, "max_tokens": 32768}
-# Collecting training data wants attempts at the same task to differ, so it
-# drops the fixed seed. Evaluations keep it.
-if os.environ.get("SAMPLING_SEED") == "none":
-    del SETTINGS["seed"]
+# Every request gets its own random seed, kept in its evidence file. Runs up to
+# November 2026 sent seed 42 each time, so repeat attempts at a task were not
+# independent. SAMPLING_SEED=42 brings that back; "none" sends no seed.
+SEED = os.environ.get("SAMPLING_SEED", "random")
+
+
+def sampling():
+    if SEED == "none":
+        return SETTINGS
+    return {**SETTINGS, "seed": secrets.randbelow(2**31) if SEED == "random" else int(SEED)}
+
+
 MODEL = os.environ["MODEL"]  # from baseline/settings.sh
 TIMEOUT = 1560
 
@@ -85,7 +94,8 @@ def main(evidence, port=8001, upstream_port="8000"):
             try:
                 payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
                 if self.path.endswith("/chat/completions"):
-                    payload.update(SETTINGS, model=MODEL)
+                    payload.pop("seed", None)
+                    payload.update(sampling(), model=MODEL)
                 (evidence / f"{identity}.request.json").write_text(json.dumps(payload))
                 started = time.time()
                 status, body = forward(self.path, payload)

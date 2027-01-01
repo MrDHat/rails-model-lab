@@ -8,6 +8,7 @@
 #   bash training/rl/run.sh                    # round 1: dpo4's attempts -> qwen3.5-27b-rl
 #   ROUND=2 bash training/rl/run.sh            # round 2: qwen3.5-27b-rl's attempts -> qwen3.5-27b-rl2
 #   ROUND=3 FROM=rl bash training/rl/run.sh    # round 3, starting from round 1 instead of 2
+#   ROUND=4 FROM=base bash training/rl/run.sh  # round 4, starting over from the untrained model
 #
 # Each round learns from its starting model's own attempts
 # (runs/bench-<model>-train, collected unseeded).
@@ -25,17 +26,18 @@ if [ -f "$out/from" ]; then FROM=$(cat "$out/from")
 elif [ -z "${FROM:-}" ]; then FROM=dpo4; [ "$ROUND" = 2 ] && FROM=rl; [ "$ROUND" -gt 2 ] && FROM=rl$((ROUND - 1))
 fi
 echo "$FROM" > "$out/from"
-prev=qwen3.5-27b-$FROM
+prev=qwen3.5-27b-$FROM; [ "$FROM" = base ] && prev=qwen3.5-27b
 case "$FROM" in
+  base) rebuild=true ;;  # the untrained model, which provision.sh downloads
   dpo) rebuild="ROUND=1 bash training/dpo/run.sh" ;;
   dpo*) rebuild="ROUND=${FROM#dpo} bash training/dpo/run.sh" ;;
   rl) rebuild="FROM= ROUND=1 bash training/rl/run.sh" ;;
   rl*) rebuild="FROM= ROUND=${FROM#rl} bash training/rl/run.sh" ;;
   *) echo "unknown FROM=$FROM" >&2; exit 2 ;;
 esac
-start=/root/.cache/huggingface/merged/$prev
+start=/root/.cache/huggingface/merged/$prev; [ "$FROM" = base ] && start=$MODEL
 # The local SSD loses merged weights on preemption; rebuild the previous model's.
-[ -f "$HF_CACHE/merged/$prev/config.json" ] || bash -c "$rebuild"
+[ "$FROM" = base ] || [ -f "$HF_CACHE/merged/$prev/config.json" ] || bash -c "$rebuild"
 
 python3 training/rl/build_groups.py "$out/groups.jsonl" "runs/bench-$prev-train" | tee "$out/groups.txt"
 docker rm -f qwen-vllm >/dev/null 2>&1 || true

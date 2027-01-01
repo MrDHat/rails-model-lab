@@ -23,6 +23,12 @@ from build_dataset import TOOLS, messages, splits  # noqa: E402
 PER_TASK = int(os.environ.get("PER_TASK", "6"))
 
 
+def looped(result, trajectory):
+    """Hit the step or time limit, or had a reply cut off at the output-token cap (as bin/attempt-health counts them)."""
+    return (result.get("outcome") or {}).get("name") in ("step_limit_reached", "agent_timeout") or any(
+        (step.get("extra") or {}).get("finish_reason") == "length" for step in trajectory["steps"])
+
+
 def attempts(runs_dirs, train, held_out):
     by_task = defaultdict(list)
     for runs in runs_dirs:
@@ -36,6 +42,7 @@ def attempts(runs_dirs, train, held_out):
                 continue
             by_task[task].append({"trial": result["trial"], "reward": reward,
                                   "steps": trajectory["final_metrics"]["total_steps"],
+                                  "looped": looped(result, trajectory),
                                   "messages": messages(trajectory)})
     return by_task
 
