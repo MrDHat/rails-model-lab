@@ -12,9 +12,25 @@
 #   steps, out median steps and median output tokens per attempt
 #
 #   ruby training/bin/attempt-health [--by-app] RUNS_DIR [RUNS_DIR ...]
+#
+# With --against BASE_DIR it is a gate instead: it prints "LOOPS: ok" and
+# exits 0, or prints "LOOPS: more" and exits 1 when the share of attempts that
+# looped (capped or limit) is over 5 points above the base model's, or median
+# steps are over 1.5 times the base's. Only scored attempts count, so it also
+# prints how many had no score: a reply too slow for the transport ends there,
+# but so does a preempted VM.
+#
+#   ruby training/bin/attempt-health --against BASE_DIR RUNS_DIR
 require "json"
 
+MAX_LOOP_RISE = 0.05
+MAX_STEPS_RATIO = 1.5
+
 by_app = ARGV.delete("--by-app")
+if (i = ARGV.index("--against"))
+  base_dir = ARGV.slice!(i, 2)[1]
+  abort "usage: attempt-health --against BASE_DIR RUNS_DIR" unless base_dir && ARGV.size == 1
+end
 abort "usage: attempt-health [--by-app] RUNS_DIR [RUNS_DIR ...]" if ARGV.empty?
 
 def median(values)
@@ -29,9 +45,14 @@ def read_json(path) = JSON.parse(File.read(path, encoding: "UTF-8"))
 
 def pct(part, whole) = whole.zero? ? "-" : format("%.0f%%", 100.0 * part / whole)
 
-attempts = ARGV.flat_map { Dir.glob(File.join(_1, "**", "result.json")) }.filter_map do |path|
+def attempts_in(dirs)
+  paths = dirs.flat_map { Dir.glob(File.join(_1, "**", "result.json")) }
+  paths.filter_map { attempt(_1) }
+end
+
+def attempt(path)
   result = read_json(path)
-  next unless result.dig("outcome", "scored")
+  return unless result.dig("outcome", "scored")
 
   dir = File.dirname(path)
   trajectory = File.exist?(File.join(dir, "trajectory.json")) ? read_json(File.join(dir, "trajectory.json")) : {}
@@ -48,7 +69,21 @@ attempts = ARGV.flat_map { Dir.glob(File.join(_1, "**", "result.json")) }.filter
     output_tokens: result.dig("usage", "output_tokens").to_i
   }
 end
+
+attempts = attempts_in(ARGV)
 abort "no scored attempts under #{ARGV.join(', ')}" if attempts.empty?
+
+if base_dir
+  base = attempts_in([base_dir])
+  abort "no scored attempts under #{base_dir}" if base.empty?
+  loops = ->(group) { group.count { _1[:capped] || _1[:limit] }.fdiv(group.size) }
+  steps = ->(group) { median(group.map { _1[:steps] }) }
+  unscored = Dir.glob(File.join(ARGV[0], "**", "result.json")).size - attempts.size
+  worse = loops[attempts] - loops[base] > MAX_LOOP_RISE || steps[attempts] > MAX_STEPS_RATIO * steps[base]
+  puts format("LOOPS: %s (looped %.0f%%, base %.0f%%; median steps %g, base %g; %d attempts without a score)",
+              worse ? "more" : "ok", 100 * loops[attempts], 100 * loops[base], steps[attempts], steps[base], unscored)
+  exit(worse ? 1 : 0)
+end
 
 rows = attempts.group_by { by_app ? [_1[:model], _1[:app]] : [_1[:model]] }.sort.map do |key, group|
   n = group.size

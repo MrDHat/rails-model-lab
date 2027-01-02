@@ -30,12 +30,15 @@ import torch
 from transformers import AutoTokenizer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sft"))
+from window import fit  # noqa: E402
 from train import (MAX_TOKENS, MODEL, REVISION, SEED, load_checkpoint, load_model,  # noqa: E402
                    save_checkpoint, schedule, sequence_loss, tokenize)
 
 LR = float(os.environ.get("LR", "1e-4"))
 CLIP = float(os.environ.get("CLIP", "0.1"))
 EPOCHS = int(os.environ.get("EPOCHS", "1"))
+# Of a below-average attempt longer than MAX_TOKENS, train on this many tokens before the cut (window.py).
+TAIL_TOKENS = int(os.environ.get("TAIL_TOKENS", "8192"))
 SAVE_EVERY = int(os.environ.get("SAVE_EVERY", "2"))
 
 
@@ -59,20 +62,21 @@ def main(groups_path, out_dir):
     out.mkdir(parents=True, exist_ok=True)
     tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION)
 
-    attempts, by_task, dropped = {}, defaultdict(list), 0
+    attempts, by_task, dropped, cut = {}, defaultdict(list), 0, 0
     for line in open(groups_path):
         attempt = json.loads(line)
-        seqs = [(ids, labels, sum(label != -100 for label in labels[1:]))
-                for ids, labels in tokenize(tokenizer, attempt)]
-        if any(len(ids) > MAX_TOKENS for ids, _, _ in seqs):
+        tokenized = tokenize(tokenizer, attempt)
+        seqs = fit(tokenized, attempt["advantage"], MAX_TOKENS, TAIL_TOKENS)
+        if seqs is None:
             dropped += 1
             continue
+        cut += any(len(ids) > MAX_TOKENS for ids, _ in tokenized)
         tokens = sum(count for _, _, count in seqs)
         attempts[attempt["trial"]] = (seqs, tokens, attempt["advantage"])
         by_task[attempt["task"]].append(attempt["trial"])
     tasks = sorted(by_task)
-    print(f"{len(attempts)} attempts over {len(tasks)} tasks, {dropped} longer than {MAX_TOKENS} "
-          f"tokens dropped", flush=True)
+    print(f"{len(attempts)} attempts over {len(tasks)} tasks, {cut} below-average ones cut to "
+          f"{MAX_TOKENS} tokens, {dropped} dropped", flush=True)
 
     model, decoder, lm_head, params = load_model()
     model.train()
